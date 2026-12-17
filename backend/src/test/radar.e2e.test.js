@@ -164,6 +164,24 @@ async function run() {
     const unauth = await fetch(`${base}/radar`);
     assertTrue('6. Unauthenticated /radar returns 401', unauth.status === 401, unauth.status);
 
+    // ---- /radar/map (Market Radar dashboard) ----
+    const mapRes = await fetch(`${base}/radar/map?range=live`, { headers: { Cookie: cookie } });
+    const map = await mapRes.json();
+    const mapBy = Object.fromEntries((map.stocks || []).map((s) => [s.symbol, s]));
+    assertTrue('7a. /radar/map responds 200', mapRes.status === 200, mapRes.status);
+    assertTrue('7b. Map includes watchlist symbols, flagged inWatchlist', mapBy.TITAN && mapBy.TITAN.inWatchlist === true, mapBy.TITAN);
+    assertTrue('7c. Map includes universe symbols with a sector', mapBy.ITC && mapBy.ITC.sector === 'FMCG' && mapBy.ITC.inWatchlist === false, mapBy.ITC);
+    assertTrue('7d. +3% on 1% vol (WIPRO) is an up signal', mapBy.WIPRO && mapBy.WIPRO.kind === 'up', mapBy.WIPRO);
+    assertTrue('7e. -3% (ITC) is a down signal', mapBy.ITC.kind === 'down', mapBy.ITC);
+    assertTrue('7f. 3x volume (TITAN) is flagged with its volume ratio', mapBy.TITAN.volumeRatio === 3, mapBy.TITAN);
+    assertTrue('7g. Tiny move (TCS) is normal', mapBy.TCS && mapBy.TCS.kind === 'normal', mapBy.TCS);
+    assertTrue('7h. Unseeded universe symbols are listed as unavailable, not dropped', mapBy.RELIANCE && mapBy.RELIANCE.available === false, mapBy.RELIANCE);
+    assertTrue('7i. Indices are returned for the Indices category', Array.isArray(map.indices) && map.indices.length === 2, map.indices);
+    const bad = await fetch(`${base}/radar/map?range=bogus`, { headers: { Cookie: cookie } });
+    assertTrue('7j. Unknown range falls back to live', (await bad.json()).range === 'live', null);
+    const unauthMap = await fetch(`${base}/radar/map`);
+    assertTrue('7k. Unauthenticated /radar/map returns 401', unauthMap.status === 401, unauthMap.status);
+
   } finally {
     poller.stop();
     server.close();

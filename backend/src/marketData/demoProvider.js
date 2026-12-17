@@ -33,11 +33,26 @@ function fetchQuote(symbol) {
 
 function fetchHistorical(symbol, days = 20) {
   const seed = SEED_PRICES[symbol] ?? 500;
-  const candles = Array.from({ length: days }, () => ({
+  const dates = lastWeekdays(days);
+  const candles = Array.from({ length: days }, (_, i) => ({
+    date: dates[i],
     close: seed * (1 + (Math.random() - 0.5) * 0.03),
     volume: Math.round(20000 + Math.random() * 180000),
   }));
   return Promise.resolve(candles);
+}
+
+// The `days` most recent completed weekdays before today, oldest first, as
+// YYYY-MM-DD — so demo candles carry dates like the real provider's.
+function lastWeekdays(days) {
+  const out = [];
+  const d = new Date();
+  while (out.length < days) {
+    d.setUTCDate(d.getUTCDate() - 1);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6) out.unshift(d.toISOString().slice(0, 10));
+  }
+  return out;
 }
 
 module.exports = { fetchQuote, fetchHistorical };

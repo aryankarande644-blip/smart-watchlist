@@ -36,6 +36,16 @@ function isCrumbGateFailure(err) {
   return /set-cookie|cookie|crumb|consent|session(request|id)?/i.test(msg);
 }
 
+// Trading-day label for a candle, in IST (NSE's calendar day). Yahoo stamps
+// NSE daily candles at the session open (09:15 IST), so the IST date is the
+// session date. Returns null for an unparseable timestamp rather than
+// throwing — a missing date only disables date-aware lookups downstream.
+function istDate(value) {
+  const t = new Date(value).getTime();
+  if (Number.isNaN(t)) return null;
+  return new Date(t + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 function defaultYahooFinanceClient() {
   return new YahooFinance({
     YF_QUERY_HOST: process.env.YF_QUERY_HOST || 'query2.finance.yahoo.com',
@@ -145,7 +155,7 @@ function createRealProvider(yahooFinanceClient = defaultYahooFinanceClient()) {
     // etc.). If every row in the window is incomplete, that is genuinely no
     // usable data — throw so the retry/circuit-breaker layer handles it.
     const completedCandles = timestamps
-      .map((_, i) => ({ close: quote.close && quote.close[i], volume: quote.volume && quote.volume[i] }))
+      .map((ts, i) => ({ date: istDate(ts * 1000), close: quote.close && quote.close[i], volume: quote.volume && quote.volume[i] }))
       .filter((c) => typeof c.close === 'number' && c.close !== null);
     if (completedCandles.length === 0) {
       throw new Error(`No usable (completed) historical data for ${symbol}`);
@@ -155,6 +165,7 @@ function createRealProvider(yahooFinanceClient = defaultYahooFinanceClient()) {
     // (matches the order computeBaseline.js expects for its return-sequence
     // calculation).
     return completedCandles.slice(-days).map((c) => ({
+      date: c.date,
       close: c.close,
       volume: typeof c.volume === 'number' ? c.volume : 0,
     }));
@@ -203,6 +214,7 @@ function createRealProvider(yahooFinanceClient = defaultYahooFinanceClient()) {
       }
 
       return completedCandles.slice(-days).map((r) => ({
+        date: r.date ? istDate(r.date) : null,
         close: r.close,
         volume: typeof r.volume === 'number' ? r.volume : 0,
       }));

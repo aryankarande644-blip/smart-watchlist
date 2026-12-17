@@ -145,5 +145,12 @@ if (require.main === module) {
     provider = createRealProvider();
     console.log(JSON.stringify({ event: 'market_data_provider', mode: 'real', note: 'yahoo-finance2, .NS suffix (NSE)' }));
   }
-  start(provider, { forceMarketOpen: providerMode === 'demo' });
+  const { marketDataClient } = start(provider, { forceMarketOpen: providerMode === 'demo' });
+
+  // Give every Market Radar universe symbol a baseline (see
+  // baseline/seedRadarUniverse.js). Background, once per boot.
+  const { seedRadarUniverse } = require('./baseline/seedRadarUniverse');
+  seedRadarUniverse({ marketDataClient }).catch((err) => {
+    console.error(JSON.stringify({ event: 'radar_seed_failed', message: err.message }));
+  });
 }

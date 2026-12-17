@@ -12,6 +12,7 @@ const suites = [
   'src/test/googleOAuth.test.js',
   'src/test/oauth.e2e.test.js',
   'src/test/radarBadge.test.js',
+  'src/test/radarSignal.test.js',
   'src/test/radar.e2e.test.js',
   'src/test/e2e.test.js',
 ];

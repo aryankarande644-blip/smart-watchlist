@@ -33,6 +33,7 @@ export const api = {
   getWatchlist: () => request('/watchlist'),
   getIndices: () => request('/indices'),
   getRadar: () => request('/radar'),
+  getRadarMap: (range = 'live') => request(`/radar/map?range=${encodeURIComponent(range)}`),
   getHealth: () => request('/health'),
   addSymbol: (symbol) =>
     request('/watchlist', { method: 'POST', body: JSON.stringify({ symbol }) }),

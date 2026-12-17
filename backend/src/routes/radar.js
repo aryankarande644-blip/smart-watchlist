@@ -3,7 +3,9 @@ const express = require('express');
 const repo = require('../db/repository');
 const { computeDiff } = require('../diffEngine');
 const { radarBadge } = require('../radar/badge');
-const { RADAR_UNIVERSE } = require('../marketData/radarUniverse');
+const { RADAR_UNIVERSE, RADAR_STOCK_BY_SYMBOL } = require('../marketData/radarUniverse');
+const { INDEX_SYMBOLS } = require('../marketData/indexSymbols');
+const { buildRadarSignal, RANGES } = require('../radar/signal');
 
 function createRadarRouter() {
   const router = express.Router();
@@ -103,6 +105,83 @@ function createRadarRouter() {
         .slice(0, 5);
 
       res.json({ items: scored });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // GET /radar/map?range=live|1d|1w|1m — the Market Radar dashboard.
+  //
+  // Unlike GET /radar (top-5 movers outside the watchlist), the dashboard
+  // plots EVERY stock it can score: the curated universe plus the user's own
+  // watchlist (flagged inWatchlist), each classified by radar/signal.js for
+  // the requested range. Category filtering happens client-side from the
+  // `sector` field, so switching category costs no extra request.
+  //
+  // Same read model as /radar: pure computation over the poller-cached
+  // snapshot + baseline tables, nothing written, no provider calls.
+  router.get('/radar/map', async (req, res, next) => {
+    try {
+      const range = Object.prototype.hasOwnProperty.call(RANGES, req.query.range) ? req.query.range : 'live';
+      const watchlistSymbols = (await repo.getWatchlistWithData(req.userId)).map((r) => r.symbol);
+      const watched = new Set(watchlistSymbols);
+      const symbols = [...new Set([...RADAR_UNIVERSE, ...watchlistSymbols])];
+
+      const [rows, indexRows] = await Promise.all([
+        repo.getRadarMapData(symbols),
+        repo.getIndexQuotes(),
+      ]);
+      const rowBySymbol = new Map(rows.map((r) => [r.symbol, r]));
+
+      let asOf = null;
+      let lastCloseAsOf = null;
+      const stocks = symbols.map((symbol) => {
+        const meta = RADAR_STOCK_BY_SYMBOL[symbol];
+        const row = rowBySymbol.get(symbol);
+        const base = {
+          symbol,
+          name: meta ? meta.name : null,
+          sector: meta ? meta.sector : null,
+          inUniverse: Boolean(meta),
+          inWatchlist: watched.has(symbol),
+          sparklineCloses: row && Array.isArray(row.sparkline_closes) ? row.sparkline_closes : null,
+        };
+        const ready = row && (row.baseline_status === 'ready' || row.baseline_status === 'low_confidence');
+        const signal = ready ? buildRadarSignal(row, range) : null;
+        if (row && row.snapshot_fetched_at) {
+          const t = new Date(row.snapshot_fetched_at).toISOString();
+          if (!asOf || t > asOf) asOf = t;
+        } else if (row && Array.isArray(row.daily_history) && row.daily_history.length) {
+          // No live quote (market closed, never polled): the data is as of
+          // the last completed session's close, 15:30 IST (10:00 UTC).
+          const lastDate = row.daily_history[row.daily_history.length - 1].date;
+          const t = lastDate ? `${lastDate}T10:00:00.000Z` : null;
+          if (t && (!lastCloseAsOf || t > lastCloseAsOf)) lastCloseAsOf = t;
+        }
+        return signal
+          ? { ...base, available: true, avgVolume: row.avg_volume === null ? null : Number(row.avg_volume), ...signal, currentVolume: signal.volume }
+          : { ...base, available: false, status: row ? row.baseline_status : 'pending' };
+      });
+
+      const indices = INDEX_SYMBOLS.map(({ symbol, label }) => {
+        const row = indexRows.find((r) => r.symbol === symbol);
+        return {
+          symbol,
+          label,
+          price: row && row.price !== null ? Number(row.price) : null,
+          marketClosed: row ? row.market_closed : true,
+          isStale: row ? row.is_stale : false,
+        };
+      });
+
+      const available = stocks.filter((s) => s.available);
+      res.json({
+        range,
+        asOf: asOf || lastCloseAsOf,
+        marketClosed: available.length > 0 ? available.every((s) => s.marketClosed) : true,
+        stocks,
+        indices,
+      });
     } catch (err) {
       next(err);
     }

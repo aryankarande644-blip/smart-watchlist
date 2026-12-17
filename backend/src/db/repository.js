@@ -96,14 +96,50 @@ async function getRefreshableBaselineSymbols() {
 // sparklineCloses: the last <=7 closing prices captured at compute time —
 // a bounded, always-overwritten summary so the frontend's "Last 7 Days"
 // sparkline never requires re-fetching history from the provider.
-async function markBaselineReady(symbol, { typicalDailyVolatility, avgVolume, historyDaysUsed, lowConfidence = false, sparklineCloses }) {
+// dailyHistory (migration 005): <= ~23 dated daily candles for the Market
+// Radar's Live/1D/1W/1M ranges. When omitted, the stored value is KEPT
+// (COALESCE) so callers that don't compute it never wipe it.
+async function markBaselineReady(symbol, { typicalDailyVolatility, avgVolume, historyDaysUsed, lowConfidence = false, sparklineCloses, dailyHistory }) {
   await pool.query(
     `UPDATE baseline
      SET status = $5, typical_daily_volatility = $2, avg_volume = $3,
-         history_days_used = $4, last_computed_at = now(), sparkline_closes = $6
+         history_days_used = $4, last_computed_at = now(), sparkline_closes = $6,
+         daily_history = COALESCE($7::jsonb, daily_history)
      WHERE symbol = $1`,
-    [symbol, typicalDailyVolatility, avgVolume, historyDaysUsed, lowConfidence ? 'low_confidence' : 'ready', sparklineCloses != null ? JSON.stringify(sparklineCloses) : null]
+    [
+      symbol, typicalDailyVolatility, avgVolume, historyDaysUsed,
+      lowConfidence ? 'low_confidence' : 'ready',
+      sparklineCloses != null ? JSON.stringify(sparklineCloses) : null,
+      dailyHistory != null ? JSON.stringify(dailyHistory) : null,
+    ]
   );
+}
+
+// Market Radar dashboard data: every requested symbol that has a baseline,
+// with its latest snapshot if one exists (LEFT JOIN — outside market hours a
+// radar symbol may have history but no snapshot yet; the radar then falls
+// back to the last completed close instead of hiding the stock).
+async function getRadarMapData(symbols) {
+  if (!symbols || symbols.length === 0) return [];
+  const { rows } = await pool.query(
+    `SELECT
+       b.symbol,
+       b.status AS baseline_status,
+       b.typical_daily_volatility,
+       b.avg_volume,
+       b.sparkline_closes,
+       b.daily_history,
+       s.price AS current_price,
+       s.volume AS current_volume,
+       s.fetched_at AS snapshot_fetched_at,
+       s.is_stale,
+       s.market_closed
+     FROM baseline b
+     LEFT JOIN snapshot s ON s.symbol = b.symbol
+     WHERE b.symbol = ANY($1)`,
+    [symbols]
+  );
+  return rows;
 }
 
 async function markBaselineFailed(symbol) {
@@ -326,6 +362,7 @@ module.exports = {
   getSnapshot,
   getDistinctWatchedSymbols,
   getRadarData,
+  getRadarMapData,
   upsertIndexQuote,
   markIndexQuoteStale,
   getIndexQuote,

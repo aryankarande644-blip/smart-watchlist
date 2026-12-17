@@ -5,6 +5,7 @@ import { App } from './App';
 import { ErrorBoundary } from './ErrorBoundary';
 import './index.css';
 import './App.css';
+import './dashboard.css';
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

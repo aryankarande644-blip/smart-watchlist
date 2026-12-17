@@ -1071,6 +1071,40 @@ Real OAuth 2.0, not a fake button — full server-side redirect flow (§6):
 
 ---
 
+### 10. Market Radar dashboard + top navigation — DONE (2026-12-17)
+Branch `feature/market-radar-dashboard`. Replaces the 5-card radar page with
+a radar-chart dashboard and moves the app from a side nav to a top nav.
+- **Migration `005_baseline_daily_history.sql`:** `baseline.daily_history`
+  JSONB (<= 23 dated daily candles). **Must be applied to the Neon production
+  DB before deploying this backend** — `markBaselineReady` writes the column.
+  Run it as the table owner (locally the tables are owned by `postgres`).
+- **Providers:** history candles now carry an IST `date`. Baselines fetch
+  23 sessions; stats still use the latest 20 (unchanged semantics).
+- **Universe:** `radarUniverse.js` is now 31 Nifty 50 names with
+  `name` + `sector` (adds HCLTECH, TECHM, BAJAJ-AUTO, EICHERMOT, CIPLA,
+  DRREDDY, ONGC, NTPC, POWERGRID, BRITANNIA, ADANIENT).
+- **Gap fixed — `baseline/seedRadarUniverse.js`:** universe symbols nobody
+  watched never got a baseline row, so the poller's snapshot upsert for them
+  failed on the FK. On boot, every universe symbol gets a baseline (and a
+  backfill of `daily_history`).
+- **`radar/signal.js`** (pure, 18 tests): per range (live/1d/1w/1m), move in
+  multiples of the stock's own sigma*sqrt(N), volume ratio, and recent swing
+  ratio -> kind (up/down/volume/volatility/watch/normal) + tier + headline,
+  badge, reason. Stale quotes never raise a signal; with no snapshot
+  (market closed) it uses the last completed close.
+- **`GET /radar/map?range=`** (auth-guarded): universe + the user's
+  watchlist (flagged `inWatchlist`), classified, plus index levels. `GET
+  /radar` is unchanged.
+- **Frontend:** `TopNav.jsx` (tabs, search with add-to-watchlist, account
+  menu; Charts/Alerts/News shown as "Soon"), `MarketRadar.jsx` (categories,
+  Live/1D/1W/1M, Top Signals, Watch for Potential Moves, legend),
+  `RadarChart.jsx` (SVG; up top / down bottom / volume left / volatility
+  right, distance = strength, non-overlapping labels, hover tooltip),
+  `StockDetail.jsx` (slide-over detail + add to watchlist), and the
+  Watchlist page restyled to match (`dashboard.css`).
+- Note: `npm test` wipes the shared local dev DB (pre-existing behaviour);
+  restart the backend afterwards to re-seed the radar universe.
+
 ## 11. Non-negotiables — do not simplify these away
 
 If under time pressure something needs to be cut, cut from Section 10's

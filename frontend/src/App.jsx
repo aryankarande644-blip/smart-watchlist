@@ -1,48 +1,17 @@
 // src/App.jsx
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { api } from './api';
 import { WatchlistRow } from './WatchlistRow';
 import { AddSymbolForm } from './AddSymbolForm';
 import { AuthPage } from './AuthPage';
 import { TickerStrip } from './TickerStrip';
 import { MarketRadar } from './MarketRadar';
-import { Logo } from './Logo';
+import { TopNav } from './TopNav';
+import { initialsFor } from './format';
 
 // Configurable via VITE_POLL_INTERVAL_MS (ms); default 20s. Env-driven so
 // the interval can be tuned without a code change.
 const POLL_INTERVAL_MS = Number(import.meta.env.VITE_POLL_INTERVAL_MS) || 20000;
-
-// Avatar initial: first letter of the local part, uppercased
-// ("a@example.com" -> "A"). Falls back to "?" if we somehow lack an email.
-function initialsFor(email) {
-  if (!email) return '?';
-  const local = String(email).split('@')[0].trim();
-  return (local[0] || '?').toUpperCase();
-}
-
-function IconWatchlist() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <line x1="8" y1="6" x2="21" y2="6" />
-      <line x1="8" y1="12" x2="21" y2="12" />
-      <line x1="8" y1="18" x2="21" y2="18" />
-      <circle cx="3.5" cy="6" r="1" fill="currentColor" stroke="none" />
-      <circle cx="3.5" cy="12" r="1" fill="currentColor" stroke="none" />
-      <circle cx="3.5" cy="18" r="1" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function IconRadar() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <circle cx="12" cy="12" r="4.5" />
-      <path d="M12 12 L17.5 6.5" />
-      <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
 
 export function App() {
   // authed: null = checking (first load), true = signed in, false = the
@@ -53,7 +22,34 @@ export function App() {
   const [busySymbol, setBusySymbol] = useState(null);
   const [activeView, setActiveView] = useState('watchlist'); // 'watchlist' | 'radar'
   const [userEmail, setUserEmail] = useState(null);
+  const [radarStocks, setRadarStocks] = useState([]);
+  const [pendingSymbol, setPendingSymbol] = useState(null);
   const pollTimer = useRef(null);
+
+  // Search suggestions: everything the radar knows about, plus watchlist
+  // symbols (so search works before the radar has ever been opened).
+  const searchStocks = useMemo(() => {
+    const bySymbol = new Map(radarStocks.map((s) => [s.symbol, s]));
+    for (const it of items || []) {
+      if (!bySymbol.has(it.symbol)) bySymbol.set(it.symbol, { symbol: it.symbol, name: null, inWatchlist: true });
+    }
+    return [...bySymbol.values()];
+  }, [radarStocks, items]);
+
+  const moving = (items || []).filter((i) => i.diff?.isMeaningful).length;
+  const clearPendingSymbol = useCallback(() => setPendingSymbol(null), []);
+
+  // Search needs the radar's stock list even if Market Radar hasn't been
+  // opened yet: load it once, on first focus of the search box.
+  const loadSearchStocks = useCallback(() => {
+    if (radarStocks.length) return;
+    api.getRadarMap('live').then((r) => setRadarStocks(r.stocks)).catch(() => {});
+  }, [radarStocks.length]);
+
+  function handlePickStock(symbol) {
+    setActiveView('radar');
+    setPendingSymbol(symbol);
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -191,66 +187,60 @@ export function App() {
   const initials = initialsFor(userEmail);
 
   return (
-    <div className="app">
+    <div className="app app--shell">
       <TickerStrip />
-      <div className="shell">
-        <nav className="side-nav" aria-label="Primary">
-          <div className="side-nav__brand">
-            <Logo tone="light" compact />
-          </div>
-          <ul className="side-nav__list">
-            <li>
-              <button
-                type="button"
-                className={`side-nav__item${activeView === 'watchlist' ? ' side-nav__item--active' : ''}`}
-                aria-current={activeView === 'watchlist' ? 'page' : undefined}
-                onClick={() => setActiveView('watchlist')}
-              >
-                <IconWatchlist />
-                <span>Watchlist</span>
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                className={`side-nav__item${activeView === 'radar' ? ' side-nav__item--active' : ''}`}
-                aria-current={activeView === 'radar' ? 'page' : undefined}
-                onClick={() => setActiveView('radar')}
-              >
-                <IconRadar />
-                <span>Market Radar</span>
-              </button>
-            </li>
-          </ul>
-          <p className="side-nav__tag">An extra eye on the market.</p>
-        </nav>
+      <TopNav
+        activeView={activeView}
+        onNavigate={setActiveView}
+        stocks={searchStocks}
+        onPickStock={handlePickStock}
+        onSearchFocus={loadSearchStocks}
+        onAddSymbol={handleAdd}
+        initials={initials}
+        email={userEmail}
+        onLogout={handleLogout}
+      />
 
-        <div className="content">
-          <header className="masthead">
-            <div className="masthead__row">
-              <h1>{activeView === 'watchlist' ? 'Watchlist' : 'Market Radar'}</h1>
-              <div className="masthead__actions">
-                <span className="avatar" title={userEmail || undefined}>{initials}</span>
-                <button type="button" className="masthead__logout" onClick={handleLogout}>
-                  Log out
-                </button>
+      {connectionError && (
+        <div className="banner banner--error">Can't reach the server. Retrying…</div>
+      )}
+
+      <main className="page">
+        {activeView === 'watchlist' ? (
+          <div className="wl-page">
+            <header className="page-head">
+              <div className="page-head__title">
+                <h1>Watchlist</h1>
+                <p>Your stocks, and what changed since you last looked.</p>
               </div>
-            </div>
-            <p className="masthead__disclaimer">
-              Data for demo purposes, may be delayed — not for financial decisions.
-            </p>
-          </header>
+              <div className="page-head__actions">
+                <AddSymbolForm onAdd={handleAdd} />
+              </div>
+            </header>
 
-          {connectionError && (
-            <div className="banner banner--error">Can't reach the server. Retrying…</div>
-          )}
+            <section className="mr-card wl-card">
+              <header className="wl-card__head">
+                <div>
+                  <h2>Tracked stocks</h2>
+                  <p>
+                    {items === null
+                      ? 'Loading…'
+                      : `${items.length} ${items.length === 1 ? 'stock' : 'stocks'}${moving ? ` · ${moving} moving meaningfully` : ''}`}
+                  </p>
+                </div>
+                <button type="button" className="mr-link" onClick={() => setActiveView('radar')}>
+                  See them on Market Radar →
+                </button>
+              </header>
 
-          {activeView === 'watchlist' ? (
-            <main className="view">
+              {items === null && <div className="state state--loading">Loading your watchlist…</div>}
+
               {items !== null && items.length === 0 && (
                 <div className="state state--empty">
                   <p>Nothing here yet.</p>
-                  <p className="state__hint">Add a stock below to start tracking what changes.</p>
+                  <p className="state__hint">
+                    Add a stock above, or open Market Radar to find what&apos;s moving.
+                  </p>
                 </div>
               )}
 
@@ -283,16 +273,21 @@ export function App() {
                   </table>
                 </div>
               )}
-            </main>
-          ) : (
-            <main className="view">
-              <MarketRadar onAdd={handleAdd} />
-            </main>
-          )}
+            </section>
+          </div>
+        ) : (
+          <MarketRadar
+            onAdd={handleAdd}
+            selectSymbol={pendingSymbol}
+            onSelectHandled={clearPendingSymbol}
+            onStocks={setRadarStocks}
+          />
+        )}
 
-          {activeView === 'watchlist' && <AddSymbolForm onAdd={handleAdd} />}
-        </div>
-      </div>
+        <p className="page-disclaimer">
+          Data for demo purposes, may be delayed — not for financial decisions.
+        </p>
+      </main>
     </div>
   );
 }

@@ -29,16 +29,29 @@ function computeVolatilityAndVolume(candles) {
 // if too little history exists, or 'failed' after exhausting retries).
 async function computeBaselineForSymbol(symbol, marketDataClient, logger = console) {
   const LOOKBACK_DAYS = 20;
+  // Market Radar's 1M range compares against the close ~21 sessions back, so
+  // we fetch a few extra sessions in the SAME history call. The baseline
+  // statistics still use only the most recent LOOKBACK_DAYS, unchanged.
+  const HISTORY_DAYS = 23;
   const MIN_USABLE_DAYS = 5; // below this, don't even attempt — too noisy to be meaningful
 
   try {
-    const candles = await marketDataClient.fetchHistorical(symbol, LOOKBACK_DAYS);
+    const history = await marketDataClient.fetchHistorical(symbol, HISTORY_DAYS);
+    const candles = Array.isArray(history) ? history.slice(-LOOKBACK_DAYS) : history;
 
     if (!candles || candles.length < MIN_USABLE_DAYS) {
       await repo.markBaselineFailed(symbol);
       logger.error(JSON.stringify({ event: 'baseline_insufficient_history', symbol, daysAvailable: candles?.length ?? 0 }));
       return;
     }
+
+    // Dated daily history for the radar's Live/1D/1W/1M ranges — bounded
+    // and always overwritten, same as sparklineCloses below.
+    const dailyHistory = history.map((c) => ({
+      date: c.date || null,
+      close: Math.round(c.close * 100) / 100,
+      volume: typeof c.volume === 'number' ? c.volume : 0,
+    }));
 
     const { typicalDailyVolatility, avgVolume } = computeVolatilityAndVolume(candles);
     const lowConfidence = candles.length < LOOKBACK_DAYS;
@@ -57,6 +70,7 @@ async function computeBaselineForSymbol(symbol, marketDataClient, logger = conso
       historyDaysUsed: candles.length,
       lowConfidence,
       sparklineCloses,
+      dailyHistory,
     });
 
     logger.log(JSON.stringify({ event: 'baseline_computed', symbol, typicalDailyVolatility, avgVolume, daysUsed: candles.length, lowConfidence, sparklineCloses }));
