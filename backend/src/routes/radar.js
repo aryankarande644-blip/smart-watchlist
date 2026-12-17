@@ -148,7 +148,10 @@ function createRadarRouter() {
         };
         const ready = row && (row.baseline_status === 'ready' || row.baseline_status === 'low_confidence');
         const signal = ready ? buildRadarSignal(row, range) : null;
-        if (row && row.snapshot_fetched_at) {
+        // A closed-market snapshot's fetched_at is re-stamped by the poller
+        // every cycle, so it says nothing about how fresh the price is; the
+        // radar uses the last completed close then, and so does this time.
+        if (row && row.snapshot_fetched_at && !row.market_closed) {
           const t = new Date(row.snapshot_fetched_at).toISOString();
           if (!asOf || t > asOf) asOf = t;
         } else if (row && Array.isArray(row.daily_history) && row.daily_history.length) {

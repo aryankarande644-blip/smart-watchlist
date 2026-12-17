@@ -118,5 +118,16 @@ function row(over = {}) {
   assertTrue('11. No usable history -> null', s === null, s);
 }
 
+// 12. Market closed: a stale snapshot price (fetched_at bumped to "now" by
+//     the poller's closed-market flagging) must NOT be used — the last
+//     completed close from the dated history is the truth.
+{
+  const h = history();
+  h.push({ date: '2026-12-17', close: 98, volume: 100000 });
+  const s = buildRadarSignal(row({ daily_history: h, current_price: 107, market_closed: true, snapshot_fetched_at: '2026-12-17T17:00:00Z' }), 'live');
+  assertTrue('12a. Closed market uses the last close, not the stale snapshot', s.price === 98 && s.basis === 'last_close', s);
+  assertTrue('12b. ...compared with the session before it', s.previous === 100.5 && s.kind === 'down', s);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

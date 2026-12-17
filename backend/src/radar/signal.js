@@ -80,7 +80,14 @@ function candlesFrom(row) {
  */
 function currentAndPrior(row, candles) {
   const snapPrice = num(row.current_price);
-  if (snapPrice !== null) {
+  // Market closed: trust the dated history, not the snapshot. While the
+  // market is closed the poller re-upserts each snapshot's OLD price just to
+  // flag it closed, which also resets fetched_at to now() — so a price last
+  // polled days ago (e.g. the host slept through market hours) looks like
+  // today's and would be compared against the wrong previous close. Found
+  // live in production: INFY showed +7.1% on a day it closed -2.9%.
+  const useSnapshot = snapPrice !== null && !(row.market_closed && candles.length >= 2);
+  if (useSnapshot) {
     const snapDay = row.snapshot_fetched_at ? istDate(row.snapshot_fetched_at) : null;
     const dated = snapDay && candles.length && candles[candles.length - 1].date;
     const prior = dated ? candles.filter((c) => c.date && c.date < snapDay) : candles;
